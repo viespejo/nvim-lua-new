@@ -1,6 +1,7 @@
--- Optional MirrorOS highlight overrides. No user-controlled theme link is followed.
+-- Optional highlights from the selected, trusted MirrorOS theme.
 local M = {}
-local path = "/usr/share/mirroros/themes/default/neovim.lua"
+local themes = "/usr/share/mirroros/themes/"
+local resolver = themes .. "resolve-current"
 local uv = vim.uv or vim.loop
 local bit = require("bit")
 
@@ -38,7 +39,32 @@ local function trusted_read(filename, owner, fs)
   return text, nil
 end
 
+local function selected_path()
+  local helper, err = trusted_read(resolver, 0, uv)
+  if not helper then return nil, err end
+  local state = vim.env.XDG_STATE_HOME or ""
+  if state:sub(1, 1) ~= "/" then state = (vim.env.HOME or "") .. "/.local/state" end
+  local result = vim.system({
+    "/usr/bin/env", "-u", "BASH_ENV", "-u", "ENV", "/usr/bin/bash", "--noprofile", "--norc", resolver, "/", state, "0",
+  }, { text = true }):wait(2000)
+  if result.code ~= 0 then return nil, "cannot resolve the selected theme" end
+  local output = result.stdout or ""
+  local path = output:match("^([^\n]+)\n")
+  local slug = path and path:match("^/usr/share/mirroros/themes/([a-z0-9][a-z0-9-]*)$")
+  if not slug or slug:sub(-1) == "-" or slug:find("--", 1, true)
+    or (output ~= path .. "\n" and output ~= path .. "\nshell.toml\n") then
+    return nil, "unexpected theme resolver output"
+  end
+  return path .. "/neovim.lua"
+end
+
 function M.apply()
+  local ok_path, path, path_error = pcall(selected_path)
+  if not ok_path or path_error then
+    vim.notify("MirrorOS theme: " .. (path_error or "cannot run the theme resolver"), vim.log.levels.WARN)
+    return
+  end
+  if not path then return end
   local ok, text, err = pcall(trusted_read, path, 0, uv)
   if not ok then
     vim.notify("MirrorOS theme: cannot inspect theme file", vim.log.levels.WARN)
