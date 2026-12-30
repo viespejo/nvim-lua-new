@@ -56,14 +56,35 @@ local function sudo_write_with_terminal()
     return
   end
 
-  local tmp = vim.fn.tempname()
-  vim.cmd("write! " .. vim.fn.fnameescape(tmp))
+  local buf = vim.api.nvim_get_current_buf()
   local target = vim.fn.expand("%:p")
-  -- open a terminal to run sudo mv so the password prompt is interactive
-  vim.api.nvim_command(
-    "botright split | terminal sudo mv " .. vim.fn.shellescape(tmp) .. " " .. vim.fn.shellescape(target)
-  )
-  -- user will input password in terminal; after it's done they can close it
+  local tmp = vim.fn.tempname()
+  vim.cmd("silent write! " .. vim.fn.fnameescape(tmp))
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+
+  -- open a terminal to run sudo so the password prompt is interactive
+  -- cp writes into the existing file, keeping its owner, mode and symlinks (mv would replace it)
+  vim.cmd("botright new")
+  local term = vim.api.nvim_get_current_buf()
+  vim.fn.jobstart({ "sudo", "cp", "--", tmp, target }, {
+    term = true,
+    on_exit = function(_, code)
+      vim.fn.delete(tmp)
+      if code ~= 0 then
+        return -- keep the terminal open to show the error
+      end
+      if vim.api.nvim_buf_is_valid(term) then
+        vim.api.nvim_buf_delete(term, { force = true })
+      end
+      -- reload to clear the modified flag, unless the buffer was edited in the meantime
+      if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_changedtick(buf) == tick then
+        vim.api.nvim_buf_call(buf, function()
+          vim.cmd("silent edit!")
+        end)
+      end
+    end,
+  })
+  vim.cmd("startinsert")
 end
 
 -- Create the custom command to invoke the function sudo_write_with_terminal
